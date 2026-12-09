@@ -34,6 +34,8 @@ const NEW_PRICE_SERVICE_IDS = new Set([
   "ELXKP3PN3XELRGXNIGCZIZJ6", // Haircut & Beard (New price) - Harry
   "NBJDF66YQ25YO2QW4R6LXPMQ", // Haircut by Kavish (New price) - Kavish
   "FEBXUVOPOCGPAEXRKQGSVWZA", // Haircut & Beard by Kavish (New price) - Kavish
+  "NGWUJYSJVYCJM4AU53FHNYTJ", // Kids Cut (New price) - Harry
+  "4U4X74XMLEYL2VIILCCGJAXH", // Beard & Trim Lineup (New price)
 ]);
 
 export async function listServices(teamMemberId?: string) {
@@ -98,18 +100,25 @@ export async function listServices(teamMemberId?: string) {
       .filter((s: any) => !s.isNewPrice)
       .map((svc: any) => {
         const lower = svc.name.toLowerCase();
-        const isExcluded = svc.isAddon || lower.includes('member') || lower.includes('kids');
+        const isExcluded = svc.isAddon || lower.includes('member');
         const isHaircutAndBeard = !isExcluded && lower.includes('haircut') && lower.includes('beard');
-        const isHaircutOnly = !isExcluded && lower.includes('haircut') && !lower.includes('beard');
+        const isHaircutOnly = !isExcluded && lower.includes('haircut') && !lower.includes('beard') && !lower.includes('kids');
+        const isKidsCut = !isExcluded && lower.includes('kids');
+        const isBeardOnly = !isExcluded && lower.includes('beard') && !lower.includes('haircut');
 
         let matchedNewPrice: any = null;
-        if (isHaircutAndBeard || isHaircutOnly) {
+        if (isHaircutAndBeard || isHaircutOnly || isKidsCut || isBeardOnly) {
           matchedNewPrice = newPriceServices.find((np: any) => {
             const npLower = np.name.toLowerCase();
             const npIsCombo = npLower.includes('haircut') && npLower.includes('beard');
-            const npIsHaircutOnly = npLower.includes('haircut') && !npLower.includes('beard');
+            const npIsHaircutOnly = npLower.includes('haircut') && !npLower.includes('beard') && !npLower.includes('kids');
+            const npIsKidsCut = npLower.includes('kids');
+            const npIsBeardOnly = npLower.includes('beard') && !npLower.includes('haircut');
+
             if (isHaircutAndBeard && !npIsCombo) return false;
             if (isHaircutOnly && !npIsHaircutOnly) return false;
+            if (isKidsCut && !npIsKidsCut) return false;
+            if (isBeardOnly && !npIsBeardOnly) return false;
 
             if (!teamMemberId && svc.teamMemberIds?.length > 0 && np.teamMemberIds?.length > 0) {
               return svc.teamMemberIds.some((id: string) => np.teamMemberIds.includes(id));
