@@ -29,6 +29,15 @@ export async function listTeamMembers() {
   }
 }
 
+const NEW_PRICE_SERVICE_IDS = new Set([
+  "THMGEPN4G46OG3UB2BKJX244", // Haircut (New price) - Harry
+  "ELXKP3PN3XELRGXNIGCZIZJ6", // Haircut & Beard (New price) - Harry
+  "NBJDF66YQ25YO2QW4R6LXPMQ", // Haircut by Kavish (New price) - Kavish
+  "FEBXUVOPOCGPAEXRKQGSVWZA", // Haircut & Beard by Kavish (New price) - Kavish
+  "NGWUJYSJVYCJM4AU53FHNYTJ", // Kids Cut (New price) - Harry
+  "4U4X74XMLEYL2VIILCCGJAXH", // Beard & Trim Lineup (New price)
+]);
+
 export async function listServices(teamMemberId?: string) {
   try {
     const response = await squareClient.catalog.searchItems({
@@ -38,7 +47,7 @@ export async function listServices(teamMemberId?: string) {
     const result = response as any;
     const items = result.items || [];
     
-    const services = items.flatMap((item: any) => item.itemData?.variations?.map((variation: any) => {
+    const allServices = items.flatMap((item: any) => item.itemData?.variations?.map((variation: any) => {
         // Filter by Team Member if provided
         if (teamMemberId) {
             const assignedIds = variation.itemVariationData?.teamMemberIds || [];
@@ -71,6 +80,7 @@ export async function listServices(teamMemberId?: string) {
         } catch(e) {}
 
         const isAddon = hasTrueAttribute || name.toLowerCase().includes('hot towel') || name.toLowerCase().includes('add-on');
+        const isNewPrice = NEW_PRICE_SERVICE_IDS.has(item.id) || NEW_PRICE_SERVICE_IDS.has(variation.id) || name.toLowerCase().includes('new price');
 
         return {
             id: variation.id,
@@ -79,11 +89,59 @@ export async function listServices(teamMemberId?: string) {
             duration: variation.itemVariationData?.serviceDuration,
             description: item.itemData?.description,
             version: variation.version,
-            isAddon: isAddon
+            isAddon: isAddon,
+            isNewPrice: isNewPrice,
+            teamMemberIds: variation.itemVariationData?.teamMemberIds || []
         };
     })).filter(Boolean);
 
-    return serializeBigInt(services);
+    const newPriceServices = allServices.filter((s: any) => s.isNewPrice);
+    const regularServices = allServices
+      .filter((s: any) => !s.isNewPrice)
+      .map((svc: any) => {
+        const lower = svc.name.toLowerCase();
+        const isExcluded = svc.isAddon || lower.includes('member');
+        const isHaircutAndBeard = !isExcluded && lower.includes('haircut') && lower.includes('beard');
+        const isHaircutOnly = !isExcluded && lower.includes('haircut') && !lower.includes('beard') && !lower.includes('kids');
+        const isKidsCut = !isExcluded && lower.includes('kids');
+        const isBeardOnly = !isExcluded && lower.includes('beard') && !lower.includes('haircut');
+
+        let matchedNewPrice: any = null;
+        if (isHaircutAndBeard || isHaircutOnly || isKidsCut || isBeardOnly) {
+          matchedNewPrice = newPriceServices.find((np: any) => {
+            const npLower = np.name.toLowerCase();
+            const npIsCombo = npLower.includes('haircut') && npLower.includes('beard');
+            const npIsHaircutOnly = npLower.includes('haircut') && !npLower.includes('beard') && !npLower.includes('kids');
+            const npIsKidsCut = npLower.includes('kids');
+            const npIsBeardOnly = npLower.includes('beard') && !npLower.includes('haircut');
+
+            if (isHaircutAndBeard && !npIsCombo) return false;
+            if (isHaircutOnly && !npIsHaircutOnly) return false;
+            if (isKidsCut && !npIsKidsCut) return false;
+            if (isBeardOnly && !npIsBeardOnly) return false;
+
+            if (!teamMemberId && svc.teamMemberIds?.length > 0 && np.teamMemberIds?.length > 0) {
+              return svc.teamMemberIds.some((id: string) => np.teamMemberIds.includes(id));
+            }
+            return true;
+          });
+        }
+
+        const { isNewPrice, teamMemberIds, ...cleanSvc } = svc;
+        if (matchedNewPrice) {
+          return {
+            ...cleanSvc,
+            futurePricing: {
+              id: matchedNewPrice.id,
+              version: matchedNewPrice.version,
+              price: matchedNewPrice.price,
+            }
+          };
+        }
+        return cleanSvc;
+      });
+
+    return serializeBigInt(regularServices);
   } catch (error) {
     console.error("Error fetching services:", error);
     return [];
