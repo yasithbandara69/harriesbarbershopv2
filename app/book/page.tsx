@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { listTeamMembers, listServices, searchAvailability, createBooking, checkCustomerPostcode } from '../actions';
 import styles from './book.module.css';
 import Calendar from './Calendar';
+import Modal from '../components/Modal';
 // Icons needed: ArrowLeft, ChevronDown (for accordion), Info (for policy)
 // We will simply use inline SVGs or simple text for now if icons aren't available, but I'll add simple SVGs.
 
@@ -21,7 +22,26 @@ interface Service {
   duration: string; // ms
   version: number;
   isAddon?: boolean;
+  futurePricing?: {
+    id: string;
+    version: number;
+    price: { amount: string; currency: string };
+  };
 }
+
+const PRICE_INCREASE_DATE = '2026-12-22';
+
+const getEffectiveService = (service: Service | null, dateStr: string) => {
+  if (!service) return null;
+  if (dateStr && dateStr >= PRICE_INCREASE_DATE && service.futurePricing) {
+    return service.futurePricing;
+  }
+  return {
+    id: service.id,
+    version: service.version,
+    price: service.price,
+  };
+};
 
 interface Availability {
   startAt: string; // ISO
@@ -91,6 +111,7 @@ export default function BookingPage() {
   });
   const [notes, setNotes] = useState('');
   const [bookingResult, setBookingResult] = useState<any>(null);
+  const [showPriceNotice, setShowPriceNotice] = useState(true);
 
   // Prefill user Info if logged in
   useEffect(() => {
@@ -180,7 +201,10 @@ export default function BookingPage() {
         const start = new Date(`${selectedDate}T00:00:00`); 
         const end = new Date(`${selectedDate}T23:59:59`);
         
-        const serviceIds = [selectedService.id];
+        const effectiveService = getEffectiveService(selectedService, selectedDate);
+        if (!effectiveService) return;
+
+        const serviceIds = [effectiveService.id];
         if (selectedAddonService) serviceIds.push(selectedAddonService.id);
 
         searchAvailability(start.toISOString(), end.toISOString(), serviceIds, selectedBarber.id)
@@ -215,8 +239,11 @@ export default function BookingPage() {
 
     setLoading(true);
     try {
+        const effectiveService = getEffectiveService(selectedService, selectedDate);
+        if (!effectiveService) return;
+
         const servicesToBook = [
-            { id: selectedService.id, version: selectedService.version }
+            { id: effectiveService.id, version: effectiveService.version }
         ];
         if (selectedAddonService) {
             servicesToBook.push({ id: selectedAddonService.id, version: selectedAddonService.version });
@@ -273,6 +300,40 @@ export default function BookingPage() {
 
   return (
     <div className={styles.container}>
+      <Modal isOpen={showPriceNotice} onClose={() => setShowPriceNotice(false)}>
+        <div style={{ textAlign: 'center' }}>
+          <div style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '44px',
+            height: '44px',
+            borderRadius: '9999px',
+            backgroundColor: 'rgba(212, 175, 55, 0.12)',
+            border: '1px solid var(--primary-gold)',
+            color: 'var(--primary-gold)',
+            marginBottom: '1rem'
+          }}>
+            <Icons.Info />
+          </div>
+          <h3 className={styles.cardTitle} style={{ fontSize: '1.5rem', marginBottom: '0.75rem', color: '#fafafa' }}>
+            Upcoming Price Update
+          </h3>
+          <p style={{ color: '#a3a3a3', fontSize: '0.95rem', lineHeight: 1.6, marginBottom: '0.75rem' }}>
+            Please note that haircut prices will increase from <strong style={{ color: 'var(--primary-gold)' }}>December 22nd</strong> (including appointments on the 22nd).
+          </p>
+          <p style={{ color: '#a3a3a3', fontSize: '0.875rem', lineHeight: 1.5, marginBottom: '1.5rem' }}>
+            Appointments booked for dates before December 22nd will still be charged at the current price.
+          </p>
+          <button
+            className={styles.fullWidthBtn}
+            onClick={() => setShowPriceNotice(false)}
+          >
+            Got it, Continue
+          </button>
+        </div>
+      </Modal>
+
       {/* Logos/Brand can go here if needed, but source uses Navbar. We assume Layout has Navbar or we just center content. */}
       
       {step === 4 ? (
@@ -377,6 +438,11 @@ export default function BookingPage() {
                                                 </div>
                                                 <div className={styles.servicePriceBlock}>
                                                     <span className={styles.priceTag}>{formatPrice(svc.price.amount)}</span>
+                                                    {svc.futurePricing && (
+                                                        <span style={{ fontSize: '0.75rem', color: 'var(--primary-gold)', marginTop: '0.2rem', display: 'block' }}>
+                                                            From Dec 22: {formatPrice(svc.futurePricing.price.amount)}
+                                                        </span>
+                                                    )}
                                                     <button className={styles.selectBtn} onClick={(e) => {
                                                         e.stopPropagation();
                                                         handleServiceSelect(barber, svc);
@@ -446,7 +512,7 @@ export default function BookingPage() {
                             <strong>Selected:</strong> {selectedService?.name} 
                             {selectedAddonService ? ` + ${selectedAddonService.name}` : ''} with {selectedBarber?.name} 
                             ({selectedService && formatPrice(
-                                (Number(selectedService.price.amount) + (selectedAddonService ? Number(selectedAddonService.price.amount) : 0)).toString()
+                                (Number((getEffectiveService(selectedService, selectedDate)?.price.amount ?? selectedService.price.amount)) + (selectedAddonService ? Number(selectedAddonService.price.amount) : 0)).toString()
                             )})
                         </div>
                     </div>
@@ -513,7 +579,7 @@ export default function BookingPage() {
                                     <div className={styles.summaryValue} style={{ textAlign: 'right' }}>
                                         <div>{selectedService?.name}</div>
                                         <div style={{ fontSize: '0.875rem', color: '#a3a3a3', marginTop: '0.25rem' }}>
-                                            {selectedService && formatPrice(selectedService.price.amount)}
+                                            {selectedService && formatPrice(getEffectiveService(selectedService, selectedDate)?.price.amount ?? selectedService.price.amount)}
                                         </div>
                                     </div>
                                 </div>
@@ -540,7 +606,7 @@ export default function BookingPage() {
                                     <span className={styles.summaryTotalLabel}>Total:</span>
                                     <span className={styles.summaryTotalValue}>
                                         {selectedService && formatPrice(
-                                            (Number(selectedService.price.amount) + (selectedAddonService ? Number(selectedAddonService.price.amount) : 0)).toString()
+                                            (Number((getEffectiveService(selectedService, selectedDate)?.price.amount ?? selectedService.price.amount)) + (selectedAddonService ? Number(selectedAddonService.price.amount) : 0)).toString()
                                         )}
                                     </span>
                                 </div>
